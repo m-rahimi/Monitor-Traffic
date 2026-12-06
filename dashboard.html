@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>netmon</title>
+<script src="/d3.v7.min.js"></script>
+<style>
+  :root {
+    --bg: #101318;
+    --panel: #171c24;
+    --line: #2c3542;
+    --text: #e7edf5;
+    --muted: #93a0b0;
+    --app: #4c8dff;
+    --host: #e2a53a;
+    --out: #3dbe7a;
+    --in: #f07a4a;
+    --chip: #222833;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    height: 100vh;
+    display: grid;
+    grid-template-rows: auto minmax(280px, 1fr) 250px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  }
+  header {
+    padding: 12px 16px 10px;
+    border-bottom: 1px solid var(--line);
+    background: #141922;
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 640; letter-spacing: 0.01em; }
+  header .lead { margin: 3px 0 8px; color: var(--muted); }
+  #rootwarn, #truncwarn, #capnote {
+    color: #f0d48a;
+    margin: 0 0 8px;
+  }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  input[type="search"] {
+    background: #0e1218;
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 5px 8px;
+    width: 240px;
+    font: inherit;
+  }
+  button, .check {
+    background: var(--chip);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font: inherit;
+  }
+  button.on { background: #24344d; border-color: #4c8dff; }
+  .check { display: inline-flex; gap: 6px; align-items: center; }
+  #stats { margin-left: auto; color: var(--muted); }
+  #main { display: grid; grid-template-columns: 1fr 320px; min-height: 0; }
+  #stage { position: relative; min-width: 0; min-height: 0; background: #0e1218; }
+  #stage svg { display: block; }
+  .legend {
+    position: absolute;
+    left: 10px;
+    top: 8px;
+    display: flex;
+    gap: 12px;
+    color: var(--muted);
+    font-size: 12px;
+    pointer-events: none;
+    background: rgba(14, 18, 24, 0.88);
+    padding: 6px 8px;
+    border-radius: 6px;
+    z-index: 1;
+  }
+  .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+  .swatch.app { background: var(--app); }
+  .swatch.host { background: var(--host); }
+  .swatch.out { background: var(--out); border-radius: 2px; }
+  .swatch.in { background: var(--in); border-radius: 2px; }
+  #empty { display: none; }
+  #empty.show {
+    display: block;
+    position: absolute;
+    left: 12px;
+    top: 40px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  #detail {
+    overflow: auto;
+    border-left: 1px solid var(--line);
+    padding: 14px 16px 18px;
+    background: var(--panel);
+  }
+  #detail h2 { margin: 0 0 6px; font-size: 15px; }
+  #detail p { margin: 0 0 8px; }
+  #detail .path { color: var(--muted); font-size: 11px; word-break: break-all; margin: 0 0 4px; }
+  #detail ul { margin: 6px 0 0; padding-left: 16px; }
+  #bottom {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.7fr);
+    min-height: 0;
+    min-width: 0;
+    border-top: 1px solid var(--line);
+  }
+  .pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+  .pane h2 {
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+  .scroll { overflow: auto; min-height: 0; }
+  #logpane { border-left: 1px solid var(--line); }
+  #log {
+    margin: 0;
+    padding: 8px 12px 16px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #c9d3df;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 5px 8px; text-align: left; border-bottom: 1px solid #232a35; vertical-align: top; }
+  th { position: sticky; top: 0; background: #1b212b; color: var(--muted); font-weight: 600; }
+  tr { cursor: pointer; }
+  tr:hover td { background: #1a2230; }
+  tr.sel td { background: #24344d; }
+  td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+  .dir-out { color: var(--out); }
+  .dir-in { color: var(--in); }
+  g.node { cursor: pointer; }
+  g.node text { fill: var(--text); font-size: 11px; pointer-events: none; }
+  g.node text.sub { fill: var(--muted); font-size: 10px; }
+  g.node.dim, g.link.dim { opacity: 0.14; }
+  line.hit { stroke: transparent; stroke-width: 14px; cursor: pointer; }
+  line.wire { pointer-events: none; }
+  g.link.fresh line.wire { stroke: #f7f9fc; }
+  circle.app { fill: var(--app); }
+  circle.host { fill: var(--host); }
+  circle.picked { stroke: #fff; stroke-width: 2.5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>netmon</h1>
+  <p class="lead">Blue is the app, amber is the remote ip:port. Green means the app opened the socket. Orange means a peer connected in. Click a node for the calls behind it.</p>
+  <p id="rootwarn" hidden>Only this account's sockets are visible. Run with sudo to include other accounts.</p>
+  <p id="truncwarn" hidden>The sample hit the socket cap. Some flows were left out.</p>
+  <p id="capnote" hidden></p>
+  <div class="controls">
+    <input id="search" type="search" placeholder="Filter app, host, port, path" autocomplete="off">
+    <button type="button" data-proto="all" class="on">All</button>
+    <button type="button" data-proto="TCP">TCP</button>
+    <button type="button" data-proto="UDP">UDP</button>
+    <button type="button" data-dir="all" class="on">In and out</button>
+    <button type="button" data-dir="out">App opened</button>
+    <button type="button" data-dir="in">Peer connected</button>
+    <label class="check"><input id="loopback" type="checkbox"> Show loopback</label>
+    <label class="check"><input id="listen" type="checkbox"> Show listening</label>
+    <button type="button" id="pause">Pause layout</button>
+    <span id="stats"></span>
+  </div>
+</header>
+<div id="main">
+  <div id="stage">
+    <div id="empty">No flows match the current filters.</div>
+    <div class="legend">
+      <span><i class="swatch app"></i>App</span>
+      <span><i class="swatch host"></i>Remote endpoint</span>
+      <span><i class="swatch out"></i>App opened</span>
+      <span><i class="swatch in"></i>Peer connected in</span>
+    </div>
+  </div>
+  <aside id="detail"></aside>
+</div>
+<div id="bottom">
+  <section class="pane">
+    <h2>Connections</h2>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>App</th>
+            <th>Process</th>
+            <th>PID</th>
+            <th>Dir</th>
+            <th>Proto</th>
+            <th>State</th>
+            <th>Source</th>
+            <th>Destination</th>
+            <th>Why</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="pane" id="logpane">
+    <h2>Opens and closes</h2>
+    <div class="scroll" id="logwrap"><pre id="log"></pre></div>
+  </section>
+</div>
+<script>
+const MAX_DST = 140;
+const ui = { q: "", proto: "all", dir: "all", loopback: false, listen: false, paused: false };
+const state = {
+  data: null,
+  selected: null,
+  sim: null,
+  width: 800,
+  height: 480,
+  memberSig: "",
+  knownLinks: new Set(),
+  freshUntil: new Map(),
+  primed: false,
+  linkSel: null,
+  nodeSel: null
+};
+
+const stage = document.getElementById("stage");
+const detail = document.getElementById("detail");
+const rowsEl = document.getElementById("rows");
+const statsEl = document.getElementById("stats");
+const emptyEl = document.getElementById("empty");
+
+const svg = d3.select(stage).append("svg");
+const g = svg.append("g");
+svg.call(d3.zoom().scaleExtent([0.25, 2.8]).on("zoom", (event) => {
+  g.attr("transform", event.transform);
+}));
+svg.on("click", (event) => {
+  if (event.target === svg.node()) clearSelection();
+});
+
+function measure() {
+  const box = stage.getBoundingClientRect();
+  state.width = Math.max(320, box.width);
+  state.height = Math.max(240, box.height);
+  svg.attr("width", state.width).attr("height", state.height);
+  if (state.sim) {
+    if (!ui.paused) state.sim.alpha(0.12).restart();
+  }
+}
+window.addEventListener("resize", measure);
+measure();
+
+function basisText(basis) {
+  switch (basis) {
+    case "syn_sent": return "handshake still going out";
+    case "syn_received": return "handshake coming in";
+    case "accepted": return "local port is one this process is listening on";
+    case "connect": return "process opened the socket";
+    case "listen": return "waiting for connections";
+    case "bound": return "bound, no peer yet";
+    default: return basis || "";
+  }
+}
+
+function endpoint(f) {
+  if (!f.dport) return f.dst === "*" ? "—" : f.dst;
+  return f.dst + ":" + f.dport;
+}
+
+function localEnd(f) {
+  return f.src + ":" + f.sport;
+}
+
+/* Out: the app is the source. In: the peer is the source. */
+function ends(f) {
+  const appSide = f.app + "  " + localEnd(f);
+  const peer = endpoint(f);
+  if (f.direction === "in") return { source: peer, destination: appSide };
+  if (f.direction === "listen" || f.direction === "recv") return { source: appSide, destination: "—" };
+  return { source: appSide, destination: peer };
+}
+
+function passes(f) {
+  if (!ui.loopback && f.loopback) return false;
+  const waiting = f.direction === "listen" || f.direction === "recv";
+  if (waiting && !ui.listen) return false;
+  if (!waiting && ui.dir === "out" && f.direction !== "out") return false;
+  if (!waiting && ui.dir === "in" && f.direction !== "in") return false;
+  if (ui.proto !== "all" && f.proto !== ui.proto) return false;
+  if (ui.q) {
+    const blob = [f.app, f.process, f.path, f.src, f.dst, f.proto, f.state, f.direction, f.basis,
+      String(f.pid), String(f.sport), String(f.dport)].join(" ").toLowerCase();
+    if (!blob.includes(ui.q)) return false;
+  }
+  return true;
+}
+
+function appId(name) { return "app:" + name; }
+function dstId(f) { return "dst:" + f.proto + ":" + f.dst + ":" + f.dport; }
+function linkId(f) { return appId(f.app) + "|" + dstId(f); }
+
+function visibleFlows() {
+  const flows = (state.data && state.data.flows) || [];
+  return flows.filter(passes);
+}
+
+function buildModel(flows) {
+  const calls = flows.filter((f) => f.direction === "out" || f.direction === "in");
+  const byLink = new Map();
+  for (const f of calls) {
+    const id = linkId(f);
+    let link = byLink.get(id);
+    if (!link) {
+      link = {
+        id: id,
+        source: appId(f.app),
+        target: dstId(f),
+        sourceId: appId(f.app),
+        targetId: dstId(f),
+        out: 0,
+        inbound: 0,
+        flows: []
+      };
+      byLink.set(id, link);
+    }
+    if (f.direction === "in") link.inbound += 1;
+    else link.out += 1;
+    link.flows.push(f);
+  }
+
+  const dstCount = new Map();
+  for (const link of byLink.values()) {
+    dstCount.set(link.targetId, (dstCount.get(link.targetId) || 0) + link.flows.length);
+  }
+  let dstIds = Array.from(dstCount.keys()).sort((a, b) => dstCount.get(b) - dstCount.get(a));
+  let omitted = 0;
+  if (dstIds.length > MAX_DST) {
+    const keep = new Set(dstIds.slice(0, MAX_DST));
+    if (state.selected && state.selected.type === "node" && state.selected.id.startsWith("dst:")) {
+      keep.add(state.selected.id);
+    }
+    if (state.selected && state.selected.type === "link") keep.add(state.selected.targetId);
+    omitted = dstIds.length - keep.size;
+    dstIds = dstIds.filter((id) => keep.has(id));
+    for (const [id, link] of byLink) {
+      if (!keep.has(link.targetId)) byLink.delete(id);
+    }
+  }
+
+  const keptDst = new Set(dstIds);
+  const nodes = new Map();
+  for (const link of byLink.values()) {
+    if (!keptDst.has(link.targetId)) continue;
+    const sample = link.flows[0];
+    if (!nodes.has(link.sourceId)) {
+      nodes.set(link.sourceId, {
+        id: link.sourceId,
+        kind: "app",
+        label: sample.app,
+        flows: []
+      });
+    }
+    if (!nodes.has(link.targetId)) {
+      nodes.set(link.targetId, {
+        id: link.targetId,
+        kind: "dst",
+        label: ":" + sample.dport,
+        sub: sample.dst,
+        flows: []
+      });
+    }
+    const app = nodes.get(link.sourceId);
+    const dst = nodes.get(link.targetId);
+    for (const f of link.flows) {
+      app.flows.push(f);
+      dst.flows.push(f);
+    }
+  }
+  for (const node of nodes.values()) {
+    const n = node.flows.length;
+    node.r = node.kind === "app"
+      ? Math.max(15, Math.min(30, 12 + Math.sqrt(n) * 3))
+      : Math.max(8, Math.min(16, 7 + Math.sqrt(n) * 2));
+  }
+
+  const nowMs = Date.now();
+  const links = Array.from(byLink.values()).filter((link) => nodes.has(link.sourceId) && nodes.has(link.targetId));
+  for (const link of links) {
+    if (!state.knownLinks.has(link.id)) {
+      if (state.primed) state.freshUntil.set(link.id, nowMs + 2600);
+      state.knownLinks.add(link.id);
+    }
+    link.fresh = (state.freshUntil.get(link.id) || 0) > nowMs;
+  }
+  state.primed = true;
+  return { nodes: Array.from(nodes.values()), links: links, omitted: omitted, dstTotal: dstCount.size };
+}
+
+function selectionFlows() {
+  if (!state.selected || !state.data) return [];
+  const flows = visibleFlows();
+  if (state.selected.type === "node" && state.selected.id.startsWith("app:")) {
+    const name = state.selected.id.slice(4);
+    return flows.filter((f) => f.app === name);
+  }
+  if (state.selected.type === "node") {
+    return flows.filter((f) => dstId(f) === state.selected.id && (f.direction === "out" || f.direction === "in"));
+  }
+  return flows.filter((f) => linkId(f) === state.selected.id);
+}
+
+function clearSelection() {
+  state.selected = null;
+  renderTable(visibleFlows());
+  renderDetail();
+  paintSelection();
+}
+
+function selectNode(id) {
+  state.selected = { type: "node", id: id };
+  renderTable(visibleFlows());
+  renderDetail();
+  paintSelection();
+}
+
+function selectLink(link) {
+  state.selected = { type: "link", id: link.id, targetId: link.targetId };
+  renderTable(visibleFlows());
+  renderDetail();
+  paintSelection();
+}
+
+function paintSelection() {
+  const sel = state.selected;
+  const neighbor = new Set();
+  if (sel && state.linkSel) {
+    state.linkSel.each(function (d) {
+      const hit = sel.type === "link"
+        ? d.id === sel.id
+        : d.sourceId === sel.id || d.targetId === sel.id;
+      if (hit) {
+        neighbor.add(d.sourceId);
+        neighbor.add(d.targetId);
+      }
+    });
+  }
+  if (state.nodeSel) {
+    state.nodeSel.classed("dim", (d) => sel && d.id !== sel.id && !neighbor.has(d.id));
+    state.nodeSel.select("circle").classed("picked", (d) => sel && d.id === sel.id);
+  }
+  if (state.linkSel) {
+    state.linkSel.classed("dim", (d) => {
+      if (!sel) return false;
+      if (sel.type === "link") return d.id !== sel.id;
+      return d.sourceId !== sel.id && d.targetId !== sel.id;
+    });
+  }
+  const chosen = new Set(selectionFlows().map((f) => f.id));
+  rowsEl.querySelectorAll("tr").forEach((tr) => {
+    tr.classList.toggle("sel", chosen.has(tr.dataset.id));
+  });
+}
+
+function ensureSim() {
+  if (state.sim) return;
+  state.sim = d3.forceSimulation()
+    .force("link", d3.forceLink().id((d) => d.id).distance(130).strength(0.32))
+    .force("charge", d3.forceManyBody().strength(-380))
+    .force("collide", d3.forceCollide().radius((d) => d.r + (d.kind === "app" ? 34 : 26)))
+    .force("x", d3.forceX((d) => d.kind === "app" ? state.width * 0.22 : state.width * 0.72).strength(0.18))
+    .force("y", d3.forceY(() => state.height / 2).strength(0.035))
+    .on("tick", ticked);
+}
+
+function ticked() {
+  if (state.linkSel) {
+    state.linkSel.each(function (d) {
+      const lines = this.querySelectorAll("line");
+      for (const line of lines) {
+        line.setAttribute("x1", d.source.x);
+        line.setAttribute("y1", d.source.y);
+        line.setAttribute("x2", d.target.x);
+        line.setAttribute("y2", d.target.y);
+      }
+    });
+  }
+  if (state.nodeSel) {
+    state.nodeSel.attr("transform", (d) => {
+      if (d.fx == null) {
+        const pad = d.kind === "app" ? 78 : 46;
+        d.x = Math.max(pad, Math.min(state.width - pad, d.x));
+        d.y = Math.max(36, Math.min(state.height - 28, d.y));
+      }
+      return "translate(" + d.x + "," + d.y + ")";
+    });
+  }
+}
+
+const drag = d3.drag()
+  .on("start", (event, d) => {
+    if (!event.active && state.sim && !ui.paused) state.sim.alphaTarget(0.2).restart();
+    d.fx = d.x;
+    d.fy = d.y;
+  })
+  .on("drag", (event, d) => {
+    d.fx = event.x;
+    d.fy = event.y;
+  })
+  .on("end", (event, d) => {
+    if (!event.active && state.sim) state.sim.alphaTarget(0);
+    d.fx = null;
+    d.fy = null;
+  });
+
+function renderGraph(flows) {
+  const model = buildModel(flows);
+  const cap = document.getElementById("capnote");
+  if (model.omitted > 0) {
+    cap.hidden = false;
+    cap.textContent = "Graph shows the busiest " + MAX_DST + " endpoints. " + model.omitted + " quieter endpoints are only in the table.";
+  } else {
+    cap.hidden = true;
+  }
+  emptyEl.classList.toggle("show", model.nodes.length === 0);
+
+  const previous = new Map((state.sim ? state.sim.nodes() : []).map((d) => [d.id, d]));
+  for (const node of model.nodes) {
+    const old = previous.get(node.id);
+    if (old) {
+      node.x = old.x;
+      node.y = old.y;
+      node.vx = old.vx;
+      node.vy = old.vy;
+      node.fx = old.fx;
+      node.fy = old.fy;
+    } else {
+      node.x = (node.kind === "app" ? state.width * 0.28 : state.width * 0.74) + (Math.random() - 0.5) * 30;
+      node.y = state.height * (0.18 + Math.random() * 0.64);
+    }
+  }
+
+  const linkLayer = g.selectAll("g.links").data([0]).join("g").attr("class", "links");
+  const nodeLayer = g.selectAll("g.nodes").data([0]).join("g").attr("class", "nodes");
+  /* Keep nodes above links. join() may reorder; raise is enough. */
+  nodeLayer.raise();
+
+  const link = linkLayer.selectAll("g.link").data(model.links, (d) => d.id);
+  link.exit().remove();
+  const linkEnter = link.enter().append("g").attr("class", "link");
+  linkEnter.append("line").attr("class", "hit");
+  linkEnter.append("line").attr("class", "wire");
+  state.linkSel = linkEnter.merge(link);
+  state.linkSel
+    .classed("fresh", (d) => d.fresh)
+    .on("click", (event, d) => {
+      event.stopPropagation();
+      selectLink(d);
+    });
+  state.linkSel.select("line.wire")
+    .attr("stroke", (d) => d.inbound > d.out ? "var(--in)" : "var(--out)")
+    .attr("stroke-width", (d) => 1.2 + Math.log2(d.out + d.inbound + 1));
+
+  const node = nodeLayer.selectAll("g.node").data(model.nodes, (d) => d.id);
+  node.exit().remove();
+  const nodeEnter = node.enter().append("g").attr("class", "node").call(drag);
+  nodeEnter.append("circle");
+  nodeEnter.append("text").attr("text-anchor", "middle");
+  state.nodeSel = nodeEnter.merge(node);
+  state.nodeSel.on("click", (event, d) => {
+    event.stopPropagation();
+    selectNode(d.id);
+  });
+  state.nodeSel.select("circle")
+    .attr("r", (d) => d.r)
+    .attr("class", (d) => d.kind === "app" ? "app" : "host");
+  state.nodeSel.select("text").each(function (d) {
+    const text = d3.select(this);
+    text.selectAll("*").remove();
+    text.append("tspan").attr("x", 0).attr("dy", d.r + 12).text(d.label);
+    if (d.sub) text.append("tspan").attr("class", "sub").attr("x", 0).attr("dy", 11).text(d.sub);
+    const tip = (d.kind === "dst" ? (d.sub || "") + d.label : d.label + " · " + d.flows.length + " sockets");
+    const title = d3.select(this.parentNode).select("title");
+    if (title.empty()) d3.select(this.parentNode).append("title").text(tip);
+    else title.text(tip);
+  });
+
+  ensureSim();
+  const memberSig = model.nodes.map((d) => d.id).sort().join("|");
+  const changed = memberSig !== state.memberSig;
+  state.memberSig = memberSig;
+  state.sim.nodes(model.nodes);
+  state.sim.force("link").links(model.links);
+  state.sim.force("collide").radius((d) => d.r + (d.kind === "app" ? 34 : 26));
+  if (changed && !ui.paused) state.sim.alpha(0.32).restart();
+  ticked();
+  paintSelection();
+
+  const apps = model.nodes.filter((d) => d.kind === "app").length;
+  const dsts = model.nodes.filter((d) => d.kind === "dst").length;
+  return { apps: apps, dsts: dsts, calls: flows.filter((f) => f.direction === "out" || f.direction === "in").length };
+}
+
+function renderTable(flows) {
+  const sorted = flows.slice().sort((a, b) =>
+    a.app.localeCompare(b.app) || a.dst.localeCompare(b.dst) || a.sport - b.sport);
+  const cap = 1500;
+  const slice = sorted.slice(0, cap);
+  rowsEl.replaceChildren();
+  for (const f of slice) {
+    const tr = document.createElement("tr");
+    tr.dataset.id = f.id;
+    const side = ends(f);
+    const dirClass = f.direction === "in" ? "dir-in" : (f.direction === "out" ? "dir-out" : "");
+    addCell(tr, f.app);
+    addCell(tr, f.process);
+    addCell(tr, String(f.pid));
+    const dir = addCell(tr, f.direction);
+    dir.className = dirClass;
+    addCell(tr, f.proto);
+    addCell(tr, f.state);
+    const src = addCell(tr, side.source);
+    src.className = "mono";
+    const dst = addCell(tr, side.destination);
+    dst.className = "mono";
+    addCell(tr, basisText(f.basis));
+    tr.addEventListener("click", () => {
+      if (f.direction === "out" || f.direction === "in") selectLink({ id: linkId(f), targetId: dstId(f) });
+      else selectNode(appId(f.app));
+    });
+    rowsEl.appendChild(tr);
+  }
+  if (sorted.length > cap) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 9;
+    td.textContent = "Showing the first " + cap + " of " + sorted.length + " rows. Narrow the filter to see the rest.";
+    tr.appendChild(td);
+    rowsEl.appendChild(tr);
+  }
+}
+
+function addCell(tr, text) {
+  const td = document.createElement("td");
+  td.textContent = text;
+  tr.appendChild(td);
+  return td;
+}
+
+function uniq(values) {
+  return Array.from(new Set(values.filter(Boolean)));
+}
+
+function renderDetail() {
+  detail.replaceChildren();
+  if (!state.selected) {
+    const h = document.createElement("h2");
+    h.textContent = "Nothing selected";
+    const p = document.createElement("p");
+    p.textContent = "Click an app, a remote endpoint, or a row. Outbound source is the app. Inbound source is the peer.";
+    detail.append(h, p);
+    return;
+  }
+  const flows = selectionFlows();
+  const h = document.createElement("h2");
+  const p = document.createElement("p");
+  if (state.selected.type === "node" && state.selected.id.startsWith("app:")) {
+    const name = state.selected.id.slice(4);
+    const calls = flows.filter((f) => f.direction === "out" || f.direction === "in");
+    const outN = calls.filter((f) => f.direction === "out").length;
+    const inN = calls.filter((f) => f.direction === "in").length;
+    h.textContent = name;
+    p.textContent = name + " has " + calls.length + " connected sockets in view. The app opened " + outN + ". A peer connected to " + inN + ".";
+  } else if (state.selected.type === "node") {
+    const sample = flows[0];
+    h.textContent = sample ? endpoint(sample) : state.selected.id;
+    const apps = uniq(flows.map((f) => f.app));
+    p.textContent = flows.length + " sockets to this endpoint, from " + (apps.join(", ") || "nobody in view") + ".";
+  } else {
+    const sample = flows[0];
+    h.textContent = sample ? (sample.app + "  →  " + endpoint(sample)) : "Call";
+    const outN = flows.filter((f) => f.direction === "out").length;
+    const inN = flows.filter((f) => f.direction === "in").length;
+    if (sample && inN === 0) p.textContent = sample.app + " opened " + outN + " socket" + (outN === 1 ? "" : "s") + " to " + endpoint(sample) + ".";
+    else if (sample && outN === 0) p.textContent = "A peer opened " + inN + " socket" + (inN === 1 ? "" : "s") + " to " + sample.app + " at " + endpoint(sample) + ".";
+    else p.textContent = (outN + " opened by the app, " + inN + " accepted from a peer.");
+  }
+  detail.append(h, p);
+
+  const procs = uniq(flows.map((f) => f.process + " (" + f.pid + ")"));
+  if (procs.length) {
+    const ul = document.createElement("ul");
+    for (const name of procs.slice(0, 8)) {
+      const li = document.createElement("li");
+      li.textContent = name;
+      ul.appendChild(li);
+    }
+    detail.appendChild(ul);
+  }
+  const paths = uniq(flows.map((f) => f.path));
+  for (const path of paths.slice(0, 4)) {
+    const div = document.createElement("div");
+    div.className = "path";
+    div.textContent = path;
+    detail.appendChild(div);
+  }
+  const queued = flows.reduce((sum, f) => sum + (f.rxq || 0) + (f.txq || 0), 0);
+  if (queued) {
+    const q = document.createElement("p");
+    q.textContent = "Bytes sitting in socket buffers right now: " + queued + ". That is the queue, not total traffic.";
+    detail.appendChild(q);
+  }
+}
+
+function renderLog(events) {
+  const wrap = document.getElementById("logwrap");
+  const pre = document.getElementById("log");
+  const stick = wrap.scrollTop + wrap.clientHeight >= wrap.scrollHeight - 12;
+  pre.textContent = (events || []).join("\n");
+  if (stick) wrap.scrollTop = wrap.scrollHeight;
+}
+
+function rerender() {
+  if (!state.data) return;
+  const flows = visibleFlows();
+  const counts = renderGraph(flows);
+  renderTable(flows);
+  paintSelection();
+  renderDetail();
+  const data = state.data;
+  statsEl.textContent = counts.calls + " calls · " + counts.apps + " apps · " + counts.dsts + " endpoints · sample " + data.sample_ms + " ms · opened " + data.opened + " · closed " + data.closed;
+  document.getElementById("rootwarn").hidden = !!data.root;
+  document.getElementById("truncwarn").hidden = !data.truncated;
+  renderLog(data.events);
+}
+
+async function poll() {
+  try {
+    const res = await fetch("/api/flows", { cache: "no-store" });
+    if (!res.ok) throw new Error(String(res.status));
+    state.data = await res.json();
+    rerender();
+  } catch (err) {
+    statsEl.textContent = "Sampler is not responding";
+  }
+}
+
+document.getElementById("search").addEventListener("input", (event) => {
+  ui.q = event.target.value.trim().toLowerCase();
+  rerender();
+});
+document.querySelectorAll("[data-proto]").forEach((button) => {
+  button.addEventListener("click", () => {
+    ui.proto = button.dataset.proto;
+    document.querySelectorAll("[data-proto]").forEach((b) => b.classList.toggle("on", b === button));
+    rerender();
+  });
+});
+document.querySelectorAll("[data-dir]").forEach((button) => {
+  button.addEventListener("click", () => {
+    ui.dir = button.dataset.dir;
+    document.querySelectorAll("[data-dir]").forEach((b) => b.classList.toggle("on", b === button));
+    rerender();
+  });
+});
+document.getElementById("loopback").addEventListener("change", (event) => {
+  ui.loopback = event.target.checked;
+  rerender();
+});
+document.getElementById("listen").addEventListener("change", (event) => {
+  ui.listen = event.target.checked;
+  rerender();
+});
+document.getElementById("pause").addEventListener("click", () => {
+  ui.paused = !ui.paused;
+  document.getElementById("pause").classList.toggle("on", ui.paused);
+  document.getElementById("pause").textContent = ui.paused ? "Resume layout" : "Pause layout";
+  if (state.sim) {
+    if (ui.paused) state.sim.stop();
+    else state.sim.alpha(0.2).restart();
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") clearSelection();
+});
+
+renderDetail();
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>
